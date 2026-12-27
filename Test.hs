@@ -10,7 +10,7 @@ import Data.Int              (Int32)
 import Data.List             (intercalate, isPrefixOf)
 import Data.Word             (Word32)
 import Foreign.C.String      (CString, peekCString, withCString)
-import Foreign.C.Types       (CDouble(..))
+import Foreign.C.Types       (CDouble(..), CInt)
 import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Marshal.Array (allocaArray, peekArray)
 import Foreign.Ptr           (FunPtr, Ptr, castFunPtr, castPtr, nullPtr, nullFunPtr)
@@ -56,7 +56,8 @@ main = do
     c'glfwGetError nullPtr
       >>= assertEqual "Got inititialization error!" c'GLFW_NO_ERROR
 
-    defaultMain $ tests p'mon p'win
+    platform <- c'glfwGetPlatform
+    defaultMain $ tests platform p'mon p'win
 
     -- TODO because of how defaultMain works, this code is not reached
     c'glfwDestroyWindow p'win
@@ -118,8 +119,17 @@ glfwTest name test = testCase name $ do
       return $ concat ["Test '", name, "' generated error: ", msg]
     assertEqual errMsg errResult c'GLFW_NO_ERROR
 
-tests :: Ptr C'GLFWmonitor -> Ptr C'GLFWwindow -> [Test]
-tests p'mon p'win =
+skipTest :: String -> String -> IO () -> Test
+skipTest reason name _ = testCase (concat [name, " (skipped: ", reason, ")"]) (return ())
+
+glfwTestUnsupportedOn :: [(CInt, String)] -> CInt -> String -> IO () -> Test
+glfwTestUnsupportedOn unsupported platform name test =
+    case lookup platform unsupported of
+      Just reason -> skipTest reason name test
+      Nothing     -> glfwTest name test
+
+tests :: CInt -> Ptr C'GLFWmonitor -> Ptr C'GLFWwindow -> [Test]
+tests platform p'mon p'win =
     [ testGroup "Initialization and version information"
       [ testCase "glfwGetVersion"       test_glfwGetVersion
       , testCase "glfwGetVersionString" test_glfwGetVersionString
@@ -136,7 +146,7 @@ tests p'mon p'win =
       , glfwTest "glfwGetMonitorWorkarea"     $ test_glfwGetMonitorWorkarea p'mon
       , glfwTest "glfwGetVideoModes"          $ test_glfwGetVideoModes p'mon
       , glfwTest "glfwGetVideoMode"           $ test_glfwGetVideoMode p'mon
-      , glfwTest "glfwGetGammaRamp"           $ test_glfwGetGammaRamp p'mon
+      , unlessWayland "Wayland has no gamma ramp access" "glfwGetGammaRamp" $ test_glfwGetGammaRamp p'mon
       ]
     , testGroup "Window handling"
       [ glfwTest "glfwDefaultWindowHints"       test_glfwDefaultWindowHints
@@ -144,23 +154,27 @@ tests p'mon p'win =
       , glfwTest "glfwSetWindowAttrib"        $ test_glfwSetWindowAttrib p'win
       , glfwTest "window close flag"          $ test_window_close_flag p'win
       , glfwTest "glfwSetWindowTitle"         $ test_glfwSetWindowTitle p'win
-      , glfwTest "window pos"                 $ test_window_pos p'win
+      , unlessWayland "Wayland does not expose window positions" "window pos" $ test_window_pos p'win
       , glfwTest "window size"                $ test_window_size p'win
       , glfwTest "glfwGetWindowContentSize"   $ test_glfwGetWindowContentScale p'win
-      , glfwTest "glfwGetWindowFrameSize"     $ test_glfwGetWindowFrameSize p'win
+      , unlessWayland "Wayland reports a frame only for GLFW's fallback decorations" "glfwGetWindowFrameSize" $ test_glfwGetWindowFrameSize p'win
       , glfwTest "glfwGetFramebufferSize"     $ test_glfwGetFramebufferSize p'win
-      , glfwTest "iconification"              $ test_iconification p'win
+      , glfwTestUnsupportedOn
+          [ (c'GLFW_PLATFORM_X11, "glfwRestoreWindow spins forever on X11, glfw/glfw#2919")
+          , (c'GLFW_PLATFORM_WAYLAND, "Wayland does not report iconification")
+          ]
+          platform "iconification" $ test_iconification p'win
       -- , glfwTest "show/hide"                  $ test_show_hide p'win
       , glfwTest "glfwGetWindowMonitor"       $ test_glfwGetWindowMonitor p'win p'mon
       , glfwTest "glfwSetWindowMonitor"       $ test_glfwSetWindowMonitor p'win p'mon
-      , glfwTest "glfwSetWindowIcon"          $ test_glfwSetWindowIcon p'win
-      , glfwTest "glfwSetWindowOpacity"       $ test_glfwSetWindowOpacity p'win
-      , glfwTest "glfwMaximizeWindow"         $ test_glfwMaximizeWindow p'win
+      , unlessWayland "Wayland has no window icons" "glfwSetWindowIcon" $ test_glfwSetWindowIcon p'win
+      , unlessWayland "Wayland has no window opacity" "glfwSetWindowOpacity" $ test_glfwSetWindowOpacity p'win
+      , unlessWayland "Wayland reports maximization only from a configure event" "glfwMaximizeWindow" $ test_glfwMaximizeWindow p'win
       , glfwTest "glfwSetWindowSizeLimits"    $ test_glfwSetWindowSizeLimits p'win
       , glfwTest "glfwSetWindowAspectRatio"   $ test_glfwSetWindowAspectRatio p'win
       , glfwTest "glfwFocusWindow"            $ test_glfwFocusWindow p'win
       , glfwTest "glfwRequestWindowAttention" $ test_glfwRequestWindowAttention p'win
-      , glfwTest "cursor pos"                 $ test_cursor_pos p'win
+      , unlessWayland "Wayland cannot move the cursor" "cursor pos" $ test_cursor_pos p'win
       , glfwTest "glfwPollEvents"               test_glfwPollEvents
       , glfwTest "glfwWaitEvents"               test_glfwWaitEvents
       , glfwTest "glfwWaitEventsTimeout"        test_glfwWaitEventsTimeout
@@ -199,6 +213,9 @@ tests p'mon p'win =
       , glfwTest "glfwCreateWindowSurface"                    $ test_glfwCreateWindowSurface p'win
       ]
     ]
+  where
+    unlessWayland reason =
+        glfwTestUnsupportedOn [(c'GLFW_PLATFORM_WAYLAND, reason)] platform
 
 --------------------------------------------------------------------------------
 
@@ -422,8 +439,11 @@ test_window_size p'win = do
 test_glfwGetWindowFrameSize :: Ptr C'GLFWwindow -> IO ()
 test_glfwGetWindowFrameSize p'win =
     alloca $ \p'win_frame_top -> do
+        c'glfwShowWindow p'win
+        giveItTime
         c'glfwGetWindowFrameSize p'win nullPtr p'win_frame_top nullPtr nullPtr
         top <- peek p'win_frame_top
+        c'glfwHideWindow p'win
         assertBool "Window has no frame width up top!" $ top > 0
 
 test_glfwGetFramebufferSize :: Ptr C'GLFWwindow -> IO ()

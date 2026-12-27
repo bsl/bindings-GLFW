@@ -66,17 +66,24 @@ flag MacOSXUseRetina
 
 flag X
   description:
-    Linux only. Determines whether to target the X11 display server.
+    Linux and FreeBSD only. Builds the X11 backend, which needs the X11
+    development headers. Combined with Wayland, GLFW picks a backend at
+    runtime.
   default: True
 
 flag Wayland
   description:
-    Linux only. Determines whether to target the Wayland display server.
-  default: False
+    Linux and FreeBSD only. Builds the Wayland backend, which needs the
+    wayland-client and xkbcommon development headers. Combined with X, GLFW
+    picks a backend at runtime and prefers Wayland in Wayland sessions. Use
+    -f-wayland to build without it.
+  default: True
 
 flag OSMesa
   description:
-    Linux only. Determines whether or not to use the Mesa 3D rendering context.
+    Linux only. Determines whether to expose the OSMesa native access functions
+    when ExposeNative is set. OSMesa contexts are available at runtime
+    regardless, through the GLFW_OSMESA_CONTEXT_API context creation API.
   default: False
 
 flag ExposeNative
@@ -159,16 +166,9 @@ library
           glfw/src/wl_monitor.c
           glfw/src/wl_window.c
       if flag(OSMesa)
-        cc-options: -DBINDINGS_GLFW_USE_OSMESA -D_GLFW_OSMESA
+        cc-options: -DBINDINGS_GLFW_USE_OSMESA
 
       extra-libraries:
-        GL
-        X11
-        Xi
-        Xrandr
-        Xxf86vm
-        Xcursor
-        Xinerama
         pthread
 
     if os(darwin)

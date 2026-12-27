@@ -21,16 +21,20 @@
     #define GLFW_EXPOSE_NATIVE_COCOA
     #define GLFW_EXPOSE_NATIVE_NSGL
 
-  #elif defined(__linux__)
+  #elif defined(__linux__) || defined(__FreeBSD__)
 
     #define GLFW_EXPOSE_NATIVE_EGL
 
     #if defined(BINDINGS_GLFW_USE_X11)
       #define GLFW_EXPOSE_NATIVE_X11
       #define GLFW_EXPOSE_NATIVE_GLX
-    #elif defined(BINDINGS_GLFW_USE_WAYLAND)
+    #endif
+
+    #if defined(BINDINGS_GLFW_USE_WAYLAND)
       #define GLFW_EXPOSE_NATIVE_WAYLAND
-    #elif defined(BINDINGS_GLFW_USE_OSMESA)
+    #endif
+
+    #if defined(BINDINGS_GLFW_USE_OSMESA)
       #define GLFW_EXPOSE_NATIVE_OSMESA
     #endif
 
